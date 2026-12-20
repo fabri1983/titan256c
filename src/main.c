@@ -320,9 +320,9 @@ static void titan256cDisplay () {
             }
         }
 
-        // The bouncing effect has the side effect of making rendered strips to be not alligned with expected 
+        // The bouncing effect has the side effect of making rendered strips to not be alligned with expected 
         // palettes distribution, hence we need to shift the scanline at which the HInt gets into action.
-        //setHIntScanlineStarterForBounceEffect(yPos, titan256cHIntMode);
+        setHIntScanlineStarterForBounceEffect(titan256cHIntMode);
 
         setYPosFalling(yPos);
         VDP_setVerticalScrollVSync(BG_B, yPos);
@@ -339,6 +339,7 @@ static void titan256cDisplay () {
         enqueue2Pals(yPos / TITAN_256C_STRIP_HEIGHT);
 
         #if TITAN_SPHERE_TEXT_ANIMATION
+        // Sphere text animation for every strategy except the last one
         if (titan256cHIntMode < (HINT_STRATEGY_TOTAL - 1)) {
             sphereTextAnimationsPosition(TITAN_SPHERE_TILEMAP_START_X_POS * 8, TITAN_SPHERE_TILEMAP_START_Y_POS * 8 - yPos);
             toggleSphereTextAnimations();
@@ -375,7 +376,7 @@ static void titan256cDisplay () {
 
         #if TITAN_SPHERE_TEXT_ANIMATION
         if (titan256cHIntMode < (HINT_STRATEGY_TOTAL - 1)) {
-            updateSphereTextAnimFrameOnJoyInput(&buttonBitsChange, &buttonBitsState);
+            updateSphereTextAnimFrameOnJoyInput(&buttonBitsChange, buttonBitsState);
             toggleSphereTextAnimations();
             spr_eng_update(); //SPR_update();
         }

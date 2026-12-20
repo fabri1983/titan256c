@@ -142,100 +142,85 @@ static FORCE_INLINE void waitVCounterReg (u16 n) {
     );
 }
 
+static VoidCallback *bounceRealHint; // changes only on strategy switch
+static u8 bounceRealCounter = TITAN_256C_STRIP_HEIGHT - 1;
+static VoidCallback *frameRealHint;
+static u8 frameRealCounter;
+static u16 frameSwapLine;
+
 void setHVCallbacks (u8 titan256cHIntMode) {
+    VoidCallback *vertInt_ptr = NULL;
+
     switch (titan256cHIntMode) {
         // Call the HInt every N scanlines. Uses CPU for palette swapping. In ASM.
         case HINT_STRATEGY_0:
-            SYS_setVBlankCallback(vertIntOnTitan256cCallback_HIntEveryN);
-            VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1);
-            SYS_setHIntCallback(horizIntOnTitan256cCallback_CPU_EveryN_asm);
+            vertInt_ptr = vertIntOnTitan256cCallback_HIntEveryN;
+            frameRealHint = horizIntOnTitan256cCallback_CPU_EveryN_asm;
+            frameRealCounter = TITAN_256C_STRIP_HEIGHT - 1;
             break;
         // Call the HInt every N scanlines. Uses CPU for palette swapping. In C.
         case HINT_STRATEGY_1:
-            SYS_setVBlankCallback(vertIntOnTitan256cCallback_HIntEveryN);
-            VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1);
-            SYS_setHIntCallback(horizIntOnTitan256cCallback_CPU_EveryN);
+            vertInt_ptr = vertIntOnTitan256cCallback_HIntEveryN;
+            frameRealHint = horizIntOnTitan256cCallback_CPU_EveryN;
+            frameRealCounter = TITAN_256C_STRIP_HEIGHT - 1;
             break;
         // Call the HInt every N scanlines. Uses DMA for palette swapping. In ASM.
         case HINT_STRATEGY_2:
-            SYS_setVBlankCallback(vertIntOnTitan256cCallback_HIntEveryN);
-            VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1);
-            SYS_setHIntCallback(horizIntOnTitan256cCallback_DMA_EveryN_asm);
+            vertInt_ptr = vertIntOnTitan256cCallback_HIntEveryN;
+            frameRealHint = horizIntOnTitan256cCallback_DMA_EveryN_asm;
+            frameRealCounter = TITAN_256C_STRIP_HEIGHT - 1;
             break;
         // Call the HInt every N scanlines. Uses DMA for palette swapping. In C.
         case HINT_STRATEGY_3:
-            SYS_setVBlankCallback(vertIntOnTitan256cCallback_HIntEveryN);
-            VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1);
-            SYS_setHIntCallback(horizIntOnTitan256cCallback_DMA_EveryN);
+            vertInt_ptr = vertIntOnTitan256cCallback_HIntEveryN;
+            frameRealHint = horizIntOnTitan256cCallback_DMA_EveryN;
+            frameRealCounter = TITAN_256C_STRIP_HEIGHT - 1;
             break;
         // Use only one call to HInt to avoid method call overhead. Uses DMA for palette swapping. In C.
         case HINT_STRATEGY_4:
-            SYS_setVBlankCallback(vertIntOnTitan256cCallback_HIntOneTime);
-            VDP_setHIntCounter(0);
-            SYS_setHIntCallback(horizIntOnTitan256cCallback_DMA_OneTime);
+            vertInt_ptr = vertIntOnTitan256cCallback_HIntOneTime;
+            frameRealHint = horizIntOnTitan256cCallback_DMA_OneTime;
+            frameRealCounter = 0; // Every scanline
             break;
         default: break;
     }
+
+    SYS_setVBlankCallback(vertInt_ptr);
+    SYS_setHIntCallback(frameRealHint);
+    VDP_setHIntCounter(frameRealCounter);
 }
 
-static u8 titan256cHIntMode;
-static u16 startingScanlineForBounceEffect = 0;
+void setHIntScanlineStarterForBounceEffect (u8 hintMode) {
+    bounceRealCounter = TITAN_256C_STRIP_HEIGHT - 1;
 
-void setHIntScanlineStarterForBounceEffect (u16 yPos, u8 hintMode) {
-    startingScanlineForBounceEffect = 0;
-    if (yPos < (TITAN_256C_HEIGHT - (2 * TITAN_256C_STRIP_HEIGHT) - 1))
-        startingScanlineForBounceEffect = (TITAN_256C_STRIP_HEIGHT - 1) - (yPos % TITAN_256C_STRIP_HEIGHT);
-    titan256cHIntMode = hintMode;
+    switch (hintMode) {
+        case HINT_STRATEGY_0: bounceRealHint = horizIntOnTitan256cCallback_CPU_EveryN_asm; break;
+        case HINT_STRATEGY_1: bounceRealHint = horizIntOnTitan256cCallback_CPU_EveryN;     break;
+        case HINT_STRATEGY_2: bounceRealHint = horizIntOnTitan256cCallback_DMA_EveryN_asm; break;
+        case HINT_STRATEGY_3: bounceRealHint = horizIntOnTitan256cCallback_DMA_EveryN;     break;
+        default: break;
+    }
 }
 
 static u16 vcounterManual;
 
 HINTERRUPT_CALLBACK horizIntScanlineStarterForBounceEffectCallback () {
-    ++vcounterManual;
-    // if vcounterManual is not at the correct scanline then return
-    if (vcounterManual-1 < startingScanlineForBounceEffect) {
-        return;
-    }
+    // We manually advance the vcounter
+    u16 line = vcounterManual++;
+    // The VDP doesn't immediatelly effectivize the modification of its counter, 
+    // so we need to account for the extra call.
+    if (line < frameSwapLine) return;
 
-    switch (titan256cHIntMode) {
-        case HINT_STRATEGY_0:
-            if (startingScanlineForBounceEffect == 0)
-                SYS_setHIntCallback(horizIntOnTitan256cCallback_CPU_EveryN_asm);
-            // instead of VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1) due to additionals read and write from/to internal regValues[]
-            *((u16*) VDP_CTRL_PORT) = 0x8A00 | (TITAN_256C_STRIP_HEIGHT - 1);
-            break;
-        case HINT_STRATEGY_1:
-            if (startingScanlineForBounceEffect == 0)
-                SYS_setHIntCallback(horizIntOnTitan256cCallback_CPU_EveryN);
-            // instead of VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1) due to additionals read and write from/to internal regValues[]
-            *((u16*) VDP_CTRL_PORT) = 0x8A00 | (TITAN_256C_STRIP_HEIGHT - 1);
-            break;
-        case HINT_STRATEGY_2:
-            if (startingScanlineForBounceEffect == 0)
-                SYS_setHIntCallback(horizIntOnTitan256cCallback_DMA_EveryN_asm);
-            // instead of VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1) due to additionals read and write from/to internal regValues[]
-            *((u16*) VDP_CTRL_PORT) = 0x8A00 | (TITAN_256C_STRIP_HEIGHT - 1);
-            break;
-        case HINT_STRATEGY_3:
-            if (startingScanlineForBounceEffect == 0)
-                SYS_setHIntCallback(horizIntOnTitan256cCallback_DMA_EveryN);
-            // instead of VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1) due to additionals read and write from/to internal regValues[]
-            *((u16*) VDP_CTRL_PORT) = 0x8A00 | (TITAN_256C_STRIP_HEIGHT - 1);
-            break;
-        case HINT_STRATEGY_4:
-            if (startingScanlineForBounceEffect == 0)
-                SYS_setHIntCallback(horizIntOnTitan256cCallback_DMA_OneTime);
-            // instead of VDP_setHIntCounter(0xFF) due to additionals read and write from/to internal regValues[]
-            *((u16*) VDP_CTRL_PORT) = 0x8A00 | 0xFF;
-            break;
-        default: break;
-    }
+    // Now assigns the real hint
+    SYS_setHIntCallback(frameRealHint);
 
-    startingScanlineForBounceEffect = 0;
+    // Instead of VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1) due to additionals read and write from/to internal regValues[]
+    *((vu16*) VDP_CTRL_PORT) = 0x8A00 | frameRealCounter; // Takes effect on the next reload
+    vcounterManual = frameSwapLine + 1; // Line where the real hint handler will run
 }
 
-static u16* titan256cPalsPtr; // 1st and 2nd strip's palette are loaded at the beginning of the display loop, so it points to 3rd strip
-static u8 palIdx; // which pallete the titan256cPalsPtr uses
+static u16* titan256cPalsPtr; // Starts pointing to 3rd strip. 1st and 2nd strip's palette are loaded at the beginning of the display loop
+static u8 palIdx; // Which pallete the titan256cPalsPtr uses
 static u16* currGradPtr;
 static u16 applyBlackPalPosY;
 static u16 textRampEffectLimitTop;
@@ -247,7 +232,6 @@ FORCE_INLINE void setGradientPtrToBlack () {
 
 static FORCE_INLINE void varsSetup () {
     // Setup sending colors in u32 type
-	//*((vu16*) VDP_CTRL_PORT) = 0x8F00 | 2; // instead of VDP_setAutoInc(2) due to additionals read and write from/to internal regValues[]
 
     u16 posYFalling = getYPosFalling();
     u16 stripN = min(TITAN_256C_HEIGHT/TITAN_256C_STRIP_HEIGHT - 1, (posYFalling / TITAN_256C_STRIP_HEIGHT) + 2);
@@ -269,12 +253,23 @@ static FORCE_INLINE void varsSetup () {
 
 void vertIntOnTitan256cCallback_HIntEveryN () {
     varsSetup();
-    vcounterManual = TITAN_256C_STRIP_HEIGHT - 1;
-    // when on bouncing, set the HInt responsibly of proper set the starting scanline of the color swap HInt
-    if (startingScanlineForBounceEffect != 0) {
-        VDP_setHIntCounter(0);
+
+    // Last line of the first (partial) strip
+    u16 lastLine = (TITAN_256C_STRIP_HEIGHT - 1) - (getYPosFalling() % TITAN_256C_STRIP_HEIGHT);
+
+    frameRealHint = bounceRealHint;
+    frameRealCounter = bounceRealCounter;
+
+    // If last line wasn't exactly multiple of the strip height -> adjust the starting scanline of the hint for current frame
+    if (lastLine != (TITAN_256C_STRIP_HEIGHT - 1)) {
+        frameSwapLine = lastLine ? (lastLine - 1) : 0;
+        VDP_setHIntCounter(0); // Initially the hint is executed every line
         SYS_setHIntCallback(horizIntScanlineStarterForBounceEffectCallback);
         vcounterManual = 0;
+    } else {
+        VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1);
+        SYS_setHIntCallback(frameRealHint);
+        vcounterManual = TITAN_256C_STRIP_HEIGHT - 1;
     }
 
     updateTextGradientColors();
@@ -282,7 +277,11 @@ void vertIntOnTitan256cCallback_HIntEveryN () {
 
 void vertIntOnTitan256cCallback_HIntOneTime () {
     varsSetup();
-    vcounterManual = 0;
+
+    u16 lastLine = (TITAN_256C_STRIP_HEIGHT - 1) - (getYPosFalling() % TITAN_256C_STRIP_HEIGHT);
+    // The loop can't be entered before the 2nd HInt (line 1), so lastLine == 0 runs one line late
+    frameSwapLine = lastLine ? lastLine : 1;
+    vcounterManual = frameSwapLine;
     VDP_setHIntCounter(0); // Every scanline
 
     updateTextGradientColors();
@@ -1046,8 +1045,8 @@ HINTERRUPT_CALLBACK horizIntOnTitan256cCallback_DMA_EveryN () {
 HINTERRUPT_CALLBACK horizIntOnTitan256cCallback_DMA_OneTime () {
     // Giving the nature of the VDP, the hint callback it will be invoked one more time until the VDP_setHIntCounter(0xFF) makes effect.
     // So we need to cancel this invocation and only proceed normally with the next one.
-    if (vcounterManual == 0) {
-        vcounterManual = TITAN_256C_STRIP_HEIGHT - 1;
+    if (vcounterManual == frameSwapLine) {
+        ++vcounterManual;
 
         // Disable the hint callback by setting HintCounter to max number 255. This takes effect next invocation.
         // Instead of VDP_setHIntCounter(0xFF) due to additionals read and write from/to internal regValues[]
@@ -1060,14 +1059,14 @@ HINTERRUPT_CALLBACK horizIntOnTitan256cCallback_DMA_OneTime () {
     //u8 reg01 = VDP_getReg(0x01); // Holds current VDP register 1 value (NOTE: it holds other bits than VDP ON/OFF status)
     // NOTE: here is OK to call VDP_getReg(0x01) only if we didn't previously change the VDP's reg 1 using direct access without VDP_setReg()
 
-    // Simulates waiting the first call to VDP_setHIntCounter(TITAN_256C_STRIP_HEIGHT - 1)
-    waitVCounterReg(TITAN_256C_STRIP_HEIGHT - 1 - 1);
-    // at this point GET_VCOUNTER value is TITAN_256C_STRIP_HEIGHT - 1
+    // Simulates waiting the first call to VDP_setHIntCounter(vcounterManual - 1)
+    waitVCounterReg(vcounterManual - 1);
+    // At this point GET_VCOUNTER value is vcounterManual - 1
 
     for (;;) {
         // SCANLINE 1st starts right here
 
-        // If we are at the before last strip (0-based) or beyond then we have no more palettes to load
+        // If we are at or beyond last strip (0-based) -> we have no more palettes to load
         if (vcounterManual >= (TITAN_256C_STRIPS_COUNT - 2) * TITAN_256C_STRIP_HEIGHT)
             return;
 

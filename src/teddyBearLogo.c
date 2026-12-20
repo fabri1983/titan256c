@@ -7,15 +7,13 @@
 #include <vdp.h>
 #include <vdp_bg.h>
 #include <vdp_tile.h>
-#include <memory.h>
 #include <joy.h>
 #include <sprite_eng.h>
-#include <string.h>
 #include "teddyBearLogo.h"
 #include "utils.h"
 #include "logo_res.h"
 
-#define STR_VERSION "v2.12 (May 2026)"
+#define STR_VERSION "v2.12 (Nov 2026)"
 #define STR_VERSION_LEN 17 // String version length including \0
 
 void displayTeddyBearLogo ()

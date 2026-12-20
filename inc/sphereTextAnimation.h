@@ -11,6 +11,6 @@ void sphereTextAnimationsPosition (u16 posX, u16 posY);
 
 void toggleSphereTextAnimations ();
 
-void updateSphereTextAnimFrameOnJoyInput (u16* buttonBitsChange, u16* buttonBitsState);
+void updateSphereTextAnimFrameOnJoyInput (u16* buttonBitsChange, u16 buttonBitsState);
 
 #endif // _SPHERE_TEXT_ANIMATION_H

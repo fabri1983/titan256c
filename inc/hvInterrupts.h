@@ -8,7 +8,7 @@ void setGradientPtrToBlack ();
 
 void setHVCallbacks (u8 titan256cHIntMode);
 
-void setHIntScanlineStarterForBounceEffect (u16 yPos, u8 hintMode);
+void setHIntScanlineStarterForBounceEffect (u8 hintMode);
 
 void vertIntOnTitan256cCallback_HIntEveryN ();
 

@@ -15,6 +15,9 @@
 * D1 <> D0        BNE        BNE
 * D1 >  D0        BGT        BHI
 * D1 >= D0        BGE        BHS or BCC (branch on Carry Clear)
+* Additionally for Signed:
+* BMI: if N flag is set
+* BPL: if N flag is not set
 
 * CMP
     cmp     d1,d0

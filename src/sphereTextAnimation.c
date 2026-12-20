@@ -59,10 +59,10 @@ void toggleSphereTextAnimations () {
 static u8 spriteAnimManualEffectDelay = 0;
 static s8 animOffset = 0; // 0: no direction by default
 
-void updateSphereTextAnimFrameOnJoyInput (u16* buttonBitsChange, u16* buttonBitsState)
+void updateSphereTextAnimFrameOnJoyInput (u16* buttonBitsChange, u16 buttonBitsState)
 {
     if (*buttonBitsChange & BUTTON_RIGHT) {
-        if (*buttonBitsState & BUTTON_RIGHT) {
+        if (buttonBitsState & BUTTON_RIGHT) {
             animOffset = -1; // move the animation backwards
         }
         else {
@@ -72,7 +72,7 @@ void updateSphereTextAnimFrameOnJoyInput (u16* buttonBitsChange, u16* buttonBits
         }
     }
     if (*buttonBitsChange & BUTTON_LEFT) {
-        if (*buttonBitsState & BUTTON_LEFT) {
+        if (buttonBitsState & BUTTON_LEFT) {
             animOffset = 1; // move the animation fordwards
         }
         else {
