@@ -51,9 +51,7 @@ You can find me in the SGDK Discord server: https://discord.gg/xmnBWQS
 
 ### TODO
 ---
-- Fix incorrect value for VDP_setHIntCounter() when on bouncing effect to avoid wrong strip and palette alignment.
 - Fix display corruption on strategy C. Possibly due to how DMA is prepared.
-- Fix TITAN_256C_FADE_TO_BLACK_STRATEGY 0 and 1: wrong bitwise operations.
 - Add DMA command buffering as Stef does to avoid error in some MD consoles. See dma.c.
 - When on PAL, use VDP trick to avoid top and bottom bands:
 Basically the VDP only checks where the display ends on the specific scanline it should end.  

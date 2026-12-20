@@ -194,7 +194,8 @@ void updateSphereTextColor () {
     }
 }
 
-static u8 titanCharsCycleCnt = 0;
+static u8 titanCharsCycleCnt = TITAN_TEXT_GRADIENT_SCROLL_FREQ; // frames left until the ramp advances
+static u8 titanCharsColorIdx = 0;
 
 void updateTextGradientColors () {
     // Strips [21,25] (0 based) renders the letters using transparent color, and we want to use a scrolling ramp over time. So 5 strips.
@@ -212,11 +213,11 @@ void updateTextGradientColors () {
     }
     #endif
 
-    // Advance ramp color every N frames (use divu for divisor non power of 2)
-    u8 colorIdx = titanCharsCycleCnt++ / TITAN_TEXT_GRADIENT_SCROLL_FREQ;
-    if (colorIdx == TITAN_TEXT_GRADIENT_MAX_COLORS) {
-        colorIdx = 0;
-        titanCharsCycleCnt = 0;
+    // Advance ramp color every N frames (countdown instead of divu, since divisor may not be power of 2)
+    u8 colorIdx = titanCharsColorIdx;
+    if (--titanCharsCycleCnt == 0) {
+        titanCharsCycleCnt = TITAN_TEXT_GRADIENT_SCROLL_FREQ;
+        if (++titanCharsColorIdx == TITAN_TEXT_GRADIENT_MAX_COLORS) titanCharsColorIdx = 0;
     }
 
     #if TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY_U32
@@ -225,35 +226,39 @@ void updateTextGradientColors () {
     u32* palsPtr = (u32*)(titanCharsGradientColors + colorIdx);
     u32* rampBufPtr = (u32*)gradColorsBuffer;
 
-    //#pragma GCC unroll 256 // Always set a big number since it does not accept defines
-    for (u8 i=TITAN_TEXT_GRADIENT_ELEMS/2; i--;) {
-        u32 d = *palsPtr++;
-        d -= min(0xEEE0EEE, fadeTextAmount); // fadeTextAmount is 0 when is not in fading to black animation
-        // Diminish the fade out weight every 4 colors (amount of ramp colors per strip)
-        if ((i % 1) == 0)
-            fadeTextAmount = max(0, fadeTextAmount - 0x2220222);
-        
-        #if TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 0
-        switch (d & 0b00010001000100000001000100010000) {
-            case 0b00000000000100000000000000010000: d &= ~0b00000000000111100000000000011110; break; // any red underflows? then zero it
-            case 0b00000001000100000000000100010000: d &= ~0b00000001111111100000000111111110; break; // any red and green underflow? then zero them
-            case 0b00000001000000000000000100000000: d &= ~0b00000001111000000000000111100000; break; // any green underflows? then zero it
-            case 0b00010000000100000001000000010000: d &= ~0b00011110000111100001111000011110; break; // any red and blue underflow? then zero them
-            case 0b00010000000000000001000000000000: d &= ~0b00011110000000000001111000000000; break; // any blue underflows? then zero it
-            case 0b00010001000000000001000100000000: d &= ~0b00011111111000000001111111100000; break; // any green and blue underflow? then zero them
-            case 0b00010001000100000001000100010000: d = 0; break; // all colors underflow, then zero them
-            default: break;
-        }
-        #elif TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 1
-        if (d & 0b00000000000100000000000000010000) d &= ~0b00000000000111100000000000011110; // any red underflows? then zero it
-        if (d & 0b00000001000000000000000100000000) d &= ~0b00000001111000000000000111100000; // any green underflows? then zero it
-        if (d & 0b00010000000000000001000000000000) d &= ~0b00011110000000000001111000000000; // any blue underflows? then zero it
-        #elif TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 2
-        if (d & 0b00010001000100000001000100010000) d = 0; // if any color underflows then zero them all
-        #endif
-        
-        *rampBufPtr++ = d;
+    // Not in fading to black animation: plain copy, nothing else to compute
+    if (fadeTextAmount == 0) {
+        #pragma GCC unroll 256 // Always set a big number since it does not accept defines
+        for (u8 i=TITAN_TEXT_GRADIENT_ELEMS/2; i--;) *rampBufPtr++ = *palsPtr++;
+        return;
     }
+
+    // The fade amount only changes every 4 colors (amount of ramp colors per strip = 2 u32), so min/max are done once per group
+    u8 groups = TITAN_TEXT_GRADIENT_ELEMS/4;
+    while (groups && fadeTextAmount > 0) {
+        u32 amount = min(0xEEE0EEE, fadeTextAmount);
+        // Diminish the fade out weight every 4 colors (amount of ramp colors per strip)
+        fadeTextAmount = max(0, fadeTextAmount - 0x2220222);
+        --groups;
+
+        #pragma GCC unroll 2
+        for (u8 j=2; j--;) {
+            u32 d = *palsPtr++;
+            d -= amount;
+
+            #if (TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 0) || (TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 1)
+            // any red/green/blue underflows? then zero those components (branchless mask: 0b11110 per component, early out if none)
+            u32 g = d & 0b00010001000100000001000100010000;
+            if (g) d &= ~((g << 1) - (g >> 3));
+            #elif TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 2
+            if (d & 0b00010001000100000001000100010000) d = 0; // if any color underflows then zero them all
+            #endif
+
+            *rampBufPtr++ = d;
+        }
+    }
+    // Remaining groups are no longer affected by the fade amount (it reached 0): plain copy
+    for (u8 i=groups*2; i--;) *rampBufPtr++ = *palsPtr++;
 
     #else
 
@@ -261,35 +266,39 @@ void updateTextGradientColors () {
     u16* palsPtr = (u16*)titanCharsGradientColors + colorIdx;
     u16* rampBufPtr = gradColorsBuffer;
 
-    //#pragma GCC unroll 256 // Always set a big number since it does not accept defines
-    for (u8 i=TITAN_TEXT_GRADIENT_ELEMS; i--;) {
-        u16 d = *palsPtr++;
-        d -= min(0xEEE, fadeTextAmount); // fadeTextAmount is 0 when is not in fading to black animation
-        // Diminish the fade out weight every 4 colors (amount of ramp colors per strip)
-        if ((i % 4) == 0)
-            fadeTextAmount = max(0, fadeTextAmount - 0x222);
-
-        #if TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 0
-        switch (d & 0b1000100010000) {
-            case 0b0000000010000: d &= ~0b0000000011110; break; // red underflows? then zero it
-            case 0b0000100010000: d &= ~0b0000111111110; break; // red and green underflow? then zero them
-            case 0b0000100000000: d &= ~0b0000111100000; break; // green underflows? then zero it
-            case 0b1000000010000: d &= ~0b1111000011110; break; // red and blue underflow? then zero them
-            case 0b1000000000000: d &= ~0b1111000000000; break; // blue underflows? then zero it
-            case 0b1000100000000: d &= ~0b1111111100000; break; // green and blue underflow? then zero them
-            case 0b1000100010000: d = 0; break; // all colors underflow, then zero them
-            default: break;
-        }
-        #elif TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 1
-        if (d & 0b0000000010000) d &= ~0b0000000011110; // red underflows? then zero it
-        if (d & 0b0000100000000) d &= ~0b0000111100000; // green underflows? then zero it
-        if (d & 0b1000000000000) d &= ~0b1111000000000; // blue underflows? then zero it
-        #elif TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 2
-        if (d & 0b1000100010000) d = 0; // if only one color underflows then zero them all
-        #endif
-        
-        *rampBufPtr++ = d;
+    // Not in fading to black animation: plain copy, nothing else to compute
+    if (fadeTextAmount == 0) {
+        #pragma GCC unroll 256 // Always set a big number since it does not accept defines
+        for (u8 i=TITAN_TEXT_GRADIENT_ELEMS; i--;) *rampBufPtr++ = *palsPtr++;
+        return;
     }
+
+    // The fade amount only changes every 4 colors (amount of ramp colors per strip), so min/max are done once per group
+    u8 groups = TITAN_TEXT_GRADIENT_ELEMS/4;
+    while (groups && fadeTextAmount > 0) {
+        u16 amount = min(0xEEE, fadeTextAmount);
+        // Diminish the fade out weight every 4 colors (amount of ramp colors per strip)
+        fadeTextAmount = max(0, fadeTextAmount - 0x222);
+        --groups;
+
+        #pragma GCC unroll 4
+        for (u8 j=4; j--;) {
+            u16 d = *palsPtr++;
+            d -= amount;
+
+            #if (TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 0) || (TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 1)
+            // any red/green/blue underflows? then zero those components (branchless mask: 0b11110 per component, early out if none)
+            u16 g = d & 0b1000100010000;
+            if (g) d &= ~((g << 1) - (g >> 3));
+            #elif TITAN_TEXT_GRADIENT_FADE_TO_BLACK_STRATEGY == 2
+            if (d & 0b1000100010000) d = 0; // if only one color underflows then zero them all
+            #endif
+
+            *rampBufPtr++ = d;
+        }
+    }
+    // Remaining groups are no longer affected by the fade amount (it reached 0): plain copy
+    for (u8 i=groups*4; i--;) *rampBufPtr++ = *palsPtr++;
 
     #endif
 }
@@ -326,21 +335,13 @@ void fadingStepToBlack_pals (u8 currFadingStrip, u8 cycle) {
             // NOTE: here we decrement 2 colors at a time, hence the u32 type
             u32 d = *palsPtr - 0b00000010001000100000001000100010; // decrement in 1 unit every component
 
-            #if TITAN_256C_FADE_TO_BLACK_STRATEGY == 0
-            switch (d & 0b00010001000100000001000100010000) {
-                case 0b00000000000100000000000000010000: d &= ~0b00000000000111100000000000011110; break; // any red underflows? then zero it
-                case 0b00000001000100000000000100010000: d &= ~0b00000001111111100000000111111110; break; // any red and green underflow? then zero them
-                case 0b00000001000000000000000100000000: d &= ~0b00000001111000000000000111100000; break; // any green underflows? then zero it
-                case 0b00010000000100000001000000010000: d &= ~0b00011110000111100001111000011110; break; // any red and blue underflow? then zero them
-                case 0b00010000000000000001000000000000: d &= ~0b00011110000000000001111000000000; break; // any blue underflows? then zero it
-                case 0b00010001000000000001000100000000: d &= ~0b00011111111000000001111111100000; break; // any green and blue underflow? then zero them
-                case 0b00010001000100000001000100010000: d = 0; break; // all colors underflow, then zero them
-                default: break;
+            #if (TITAN_256C_FADE_TO_BLACK_STRATEGY == 0) || (TITAN_256C_FADE_TO_BLACK_STRATEGY == 1)
+            // any red/green/blue underflows? then zero those components (branchless mask: 0b11110 per component, early out if none)
+            u32 g = d & 0b00010001000100000001000100010000;
+            if (g) {
+                d &= ~((g << 1) - (g >> 3));
+                d &= 0b00001110111011100000111011101110; // clear unused bits
             }
-            #elif TITAN_256C_FADE_TO_BLACK_STRATEGY == 1
-            if (d & 0b00000000000100000000000000010000) d &= ~0b00000000000111100000000000011110; // any red underflows? then zero it
-            if (d & 0b00000001000000000000000100000000) d &= ~0b00000001111000000000000111100000; // any green underflows? then zero it
-            if (d & 0b00010000000000000001000000000000) d &= ~0b00011110000000000001111000000000; // any blue underflows? then zero it
             #elif TITAN_256C_FADE_TO_BLACK_STRATEGY == 2
             if (d & 0b00010001000100000001000100010000) d = 0; // if any color underflows then zero them all
             #endif
@@ -355,21 +356,13 @@ void fadingStepToBlack_pals (u8 currFadingStrip, u8 cycle) {
             // NOTE: here we decrement 1 color at a time, hence the u16 type
             u16 d = *palsPtr - 0b0000001000100010; // decrement in 1 unit every component
 
-            #if TITAN_256C_FADE_TO_BLACK_STRATEGY == 0
-            switch (d & 0b0001000100010000) {
-                case 0b0000000000010000: d &= ~0b0000000000011110; break; // red underflows? then zero it
-                case 0b0000000100010000: d &= ~0b0000000111111110; break; // red and green underflow? then zero them
-                case 0b0000000100000000: d &= ~0b0000000111100000; break; // green underflows? then zero it
-                case 0b0001000000010000: d &= ~0b0001111000011110; break; // red and blue underflow? then zero them
-                case 0b0001000000000000: d &= ~0b0001111000000000; break; // blue underflows? then zero it
-                case 0b0001000100000000: d &= ~0b0001111111100000; break; // green and blue underflow? then zero them
-                case 0b0001000100010000: d = 0; break; // all colors underflow, then zero them
-                default: break;
+            #if (TITAN_256C_FADE_TO_BLACK_STRATEGY == 0) || (TITAN_256C_FADE_TO_BLACK_STRATEGY == 1)
+            // any red/green/blue underflows? then zero those components (branchless mask: 0b11110 per component, early out if none)
+            u16 g = d & 0b0001000100010000;
+            if (g) {
+                d &= ~((g << 1) - (g >> 3));
+                d &= 0b0000111011101110; // clear unused bits
             }
-            #elif TITAN_256C_FADE_TO_BLACK_STRATEGY == 1
-            if (d & 0b0000000000010000) d &= ~0b0000000000011110; // red underflows? then zero it
-            if (d & 0b0000000100000000) d &= ~0b0000000111100000; // green underflows? then zero it
-            if (d & 0b0001000000000000) d &= ~0b0001111000000000; // blue underflows? then zero it
             #elif TITAN_256C_FADE_TO_BLACK_STRATEGY == 2
             if (d & 0b0001000100010000) d = 0; // if any color underflows then zero them all
             #endif
